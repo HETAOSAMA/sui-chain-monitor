@@ -149,10 +149,10 @@ export default function Home() {
                 className="text-sm border border-gray-300 rounded px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 disabled={loading}
               >
-                <option value={5}>前5条</option>
-                <option value={10}>前10条</option>
-                <option value={20}>前20条</option>
                 <option value={50}>前50条</option>
+                <option value={100}>前100条</option>
+                <option value={500}>前500条</option>
+                <option value={1000}>前1000条</option>
               </select>
 
               <button
