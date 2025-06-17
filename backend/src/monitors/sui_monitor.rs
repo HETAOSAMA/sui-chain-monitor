@@ -3,7 +3,7 @@ use sui_sdk::rpc_types::SuiTransactionBlockResponseOptions;
 use tokio::time::{Duration, sleep};
 use tracing;
 use sea_orm::{DatabaseConnection, EntityTrait, Set, TransactionTrait};
-use chrono::Utc;
+use chrono::{Utc};
 
 use crate::monitors::CleanedTransaction;
 use crate::entities::{sui_transactions, sui_transfers};
@@ -57,6 +57,7 @@ impl SuiMonitor {
         tracing::info!("🔄 开始轮询 Sui 交易，间隔: {:?}", self.poll_interval);
 
         loop {
+            // 轮询交易
             match self.poll_transactions(&sui).await {
                 Ok(_) => {}
                 Err(e) => {
@@ -140,8 +141,6 @@ impl SuiMonitor {
             }
         }
 
-        // // 2. 处理交易中包含的事件
-        // self.process_transaction_events(transactions).await;
 
         // // 3. 数据分析
         // let analysis = self.analyzer.analyze_transactions(&cleaned_transactions).await;
@@ -269,10 +268,10 @@ impl SuiMonitor {
                 let transfer_model = sui_transfers::ActiveModel {
                     transaction_digest: Set(tx.digest.clone()),
                     transfer_type: Set(transfer.transfer_type.clone()),
-                    object_id: Set(transfer.object_id.clone()), // 已经是 Option<String>
-                    object_type: Set(transfer.object_type.clone()), // 已经是 Option<String>
-                    sender: Set(transfer.sender.clone()), // 已经是 Option<String>
-                    recipient: Set(transfer.recipient.clone()), // 已经是 Option<String>
+                    object_id: Set(transfer.object_id.clone()),
+                    object_type: Set(transfer.object_type.clone()),
+                    sender: Set(transfer.sender.clone()),
+                    recipient: Set(transfer.recipient.clone()),
                     version: Set(transfer.version.map(|v| v as i64)),
                     created_at: Set(Some(Utc::now().into())),
                     ..Default::default()

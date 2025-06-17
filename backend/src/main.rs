@@ -1,6 +1,8 @@
 mod utils;
 mod monitors;
 mod entities; 
+mod services;
+use services::CleanupService;
 
 use axum::{
     http::{HeaderValue, Method},
@@ -63,9 +65,9 @@ async fn main() -> anyhow::Result<()> {
         .acquire_timeout(Duration::from_secs(8))
         .idle_timeout(Duration::from_secs(8))
         .max_lifetime(Duration::from_secs(8))
-        .sqlx_logging(true)
+        .sqlx_logging(false)
         .sqlx_logging_level(sqlx_log_level)  // 使用动态设置的日志级别
-        .set_schema_search_path("public");
+        .set_schema_search_path(&config.database.schema);
 
     let db = Database::connect(opt).await?;
 
@@ -81,6 +83,14 @@ async fn main() -> anyhow::Result<()> {
     // 启动 Sui 事件监控任务（独立线程）
     let sui_handle = tokio::spawn(async move {
         sui_monitor.start_with_retry().await;
+    });
+
+    // 创建清理服务
+    let cleanup_service = CleanupService::new(state.db.clone());
+
+    // 启动清理服务
+    let cleanup_handle = tokio::spawn(async move {
+        cleanup_service.start().await;
     });
     
     // 配置CORS
@@ -112,6 +122,9 @@ async fn main() -> anyhow::Result<()> {
         }
         _ = sui_handle => {
             tracing::info!("Sui 监控任务结束");
+        }
+        _ = cleanup_handle => {
+            tracing::info!("数据清理任务结束");
         }
     }
     

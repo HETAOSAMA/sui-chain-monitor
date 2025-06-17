@@ -17,6 +17,7 @@ pub struct ServerConfig {
 #[derive(Debug, Clone)]
 pub struct DatabaseConfig {
     pub url: String,
+    pub schema: String,
 }
 
 
@@ -37,6 +38,8 @@ impl AppConfig {
             database: DatabaseConfig {
                 url: env::var("DATABASE_URL")
                     .unwrap_or_else(|_| "sqlite:./data/portfolio.db".to_string()),
+                schema: env::var("DATABASE_SCHEMA")
+                    .unwrap_or_else(|_| "public".to_string()),
             },
         })
     }
