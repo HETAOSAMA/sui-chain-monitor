@@ -1,3 +1,11 @@
+//! Sui链监控API模块
+//! 
+//! 支持的排序选项：
+//! - "time": 按时间降序排序（默认）
+//! - "gas": 按Gas费用降序排序
+//! - "amount": 按交易金额降序排序（使用存储成本作为代理指标）
+//! - "anomaly": 按异常程度排序（失败交易优先，然后按Gas费用排序）
+
 use axum::{
     extract::{Query, State},
     http::{self, StatusCode},
@@ -30,14 +38,15 @@ pub async fn get_analysis(
     Query(params): Query<AnalysisRequest>,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<AnalysisResponse>>, StatusCode> {
-    let limit = params.limit.unwrap_or(1000);
-    let hours = params.hours.unwrap_or(24);
+    let limit = params.limit.unwrap_or(10); // 只取前10条数据
+    let hours = 24; // 固定为24小时内
+    let sort_by = params.sort_by.as_deref().unwrap_or("time"); // 默认按时间排序
 
     // 计算时间范围
     let since = Utc::now() - ChronoDuration::hours(hours as i64);
-    tracing::info!("🔍 开始分析请求: limit={}, hours={}", limit, hours);
+    tracing::info!("🔍 开始分析请求: limit={}, hours={}, sort_by={}", limit, hours, sort_by);
     // 从数据库获取交易数据
-    let transactions = match fetch_transactions_from_db(&state.db, limit, since).await {
+    let transactions = match fetch_transactions_from_db(&state.db, limit, since, sort_by).await {
         Ok(txs) => txs,
         Err(e) => {
             tracing::error!("获取交易数据失败: {:?}", e);
@@ -86,12 +95,13 @@ pub async fn get_anomalies(
     Query(params): Query<AnalysisRequest>,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<Vec<crate::monitors::types::Anomaly>>>, StatusCode> {
-    let limit = params.limit.unwrap_or(1000);
-    let hours = params.hours.unwrap_or(24);
+    let limit = params.limit.unwrap_or(10); // 只取前10条数据
+    let hours = 24; // 固定为24小时内
+    let sort_by = params.sort_by.as_deref().unwrap_or("anomaly"); // 异常检测默认按异常程度排序
 
     let since = Utc::now() - ChronoDuration::hours(hours as i64);
     
-    let transactions = match fetch_transactions_from_db(&state.db, limit, since).await {
+    let transactions = match fetch_transactions_from_db(&state.db, limit, since, sort_by).await {
         Ok(txs) => txs,
         Err(e) => {
             tracing::error!("获取交易数据失败: {:?}", e);
@@ -110,12 +120,13 @@ pub async fn get_alerts(
     Query(params): Query<AnalysisRequest>,
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<crate::monitors::types::AlertData>>, StatusCode> {
-    let limit = params.limit.unwrap_or(1000);
-    let hours = params.hours.unwrap_or(24);
+    let limit = params.limit.unwrap_or(10); // 只取前10条数据
+    let hours = 24; // 固定为24小时内
+    let sort_by = params.sort_by.as_deref().unwrap_or("gas"); // 告警默认按gas费用排序
 
     let since = Utc::now() - ChronoDuration::hours(hours as i64);
     
-    let transactions = match fetch_transactions_from_db(&state.db, limit, since).await {
+    let transactions = match fetch_transactions_from_db(&state.db, limit, since, sort_by).await {
         Ok(txs) => txs,
         Err(e) => {
             tracing::error!("获取交易数据失败: {:?}", e);
@@ -139,19 +150,42 @@ async fn fetch_transactions_from_db(
     db: &sea_orm::DatabaseConnection,
     limit: u64,
     since: DateTime<Utc>,
+    sort_by: &str,
 ) -> anyhow::Result<Vec<CleanedTransaction>> {
-    use sea_orm::{ColumnTrait, QueryFilter, JoinType, RelationTrait};
+    use sea_orm::{ColumnTrait, QueryFilter};
     use std::collections::HashMap;
     
-    tracing::debug!("🔍 开始优化的连表查询，limit={}, since={}", limit, since);
+    tracing::debug!("🔍 开始优化的连表查询，limit={}, since={}, sort_by={}", limit, since, sort_by);
     
     // 1. 先查询交易记录
-    let db_transactions = SuiTransactions::find()
-        .filter(crate::entities::sui_transactions::Column::CreatedAt.gte(since))
-        .order_by_desc(crate::entities::sui_transactions::Column::CreatedAt)
-        .limit(limit)
-        .all(db)
-        .await?;
+    let mut query = SuiTransactions::find()
+        .filter(crate::entities::sui_transactions::Column::CreatedAt.gte(since));
+    
+    // 根据排序类型添加排序条件
+    let db_transactions = match sort_by {
+        "gas" => {
+            // 按gas费用降序排序
+            query = query.order_by_desc(crate::entities::sui_transactions::Column::TotalGasCost);
+            query.limit(limit).all(db).await?
+        },
+        "amount" => {
+            // 按存储成本降序排序（作为交易金额的代理指标）
+            query = query.order_by_desc(crate::entities::sui_transactions::Column::StorageCost);
+            query.limit(limit).all(db).await?
+        },
+        "anomaly" => {
+            // 按异常程度排序：失败的交易 + 高gas费用
+            query = query
+                .order_by_desc(crate::entities::sui_transactions::Column::IsSuccess)
+                .order_by_desc(crate::entities::sui_transactions::Column::TotalGasCost);
+            query.limit(limit).all(db).await?
+        },
+        _ => {
+            // 默认按时间降序排序
+            query = query.order_by_desc(crate::entities::sui_transactions::Column::CreatedAt);
+            query.limit(limit).all(db).await?
+        }
+    };
 
     tracing::debug!("✅ 获取到 {} 条交易记录", db_transactions.len());
 

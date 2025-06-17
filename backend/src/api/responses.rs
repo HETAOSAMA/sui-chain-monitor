@@ -37,4 +37,5 @@ pub struct AnalysisResponse {
 pub struct AnalysisRequest {
     pub limit: Option<u64>,
     pub hours: Option<u32>, // 分析最近几小时的数据
+    pub sort_by: Option<String>, // 排序类型: "time", "gas", "amount", "anomaly"
 }
