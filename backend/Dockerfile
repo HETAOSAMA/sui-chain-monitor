@@ -42,7 +42,6 @@ RUN if [ "$TARGETPLATFORM" = "linux/arm64" ] && [ "$BUILDPLATFORM" != "linux/arm
 
 # 复制源代码
 COPY backend/src ./src
-COPY backend/migrations ./migrations
 
 # 构建应用
 RUN if [ "$TARGETPLATFORM" = "linux/arm64" ] && [ "$BUILDPLATFORM" != "linux/arm64" ]; then \
@@ -84,9 +83,6 @@ RUN if [ "$TARGETPLATFORM" = "linux/arm64" ] && [ "$BUILDPLATFORM" != "linux/arm
     fi
 
 COPY --from=builder /app/target/*/release/sui-chain-monitor-backend /app/sui-chain-monitor-backend
-
-# 复制配置文件
-COPY backend/migrations ./migrations
 
 # 设置权限
 RUN chown -R sui-monitor:sui-monitor /app
