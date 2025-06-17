@@ -69,7 +69,8 @@ export interface AnalysisData {
   alerts: Alerts;
 }
 
-const API_BASE_URL = 'http://localhost:8080';
+// 根据环境动态配置API地址
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8080';
 
 export type SortBy = 'time' | 'gas' | 'amount' | 'anomaly';
 
