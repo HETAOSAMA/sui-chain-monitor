@@ -93,7 +93,15 @@ jobs:
     - name: Install cross-compilation tools (ARM64)
       if: matrix.target == 'aarch64-unknown-linux-gnu'
       run: |
-        sudo apt-get install -y gcc-aarch64-linux-gnu
+        # 添加 ARM64 架构支持
+        sudo dpkg --add-architecture arm64
+        sudo apt-get update
+        
+        # 安装交叉编译工具链
+        sudo apt-get install -y gcc-aarch64-linux-gnu pkg-config-aarch64-linux-gnu
+        
+        # 安装 ARM64 开发库
+        sudo apt-get install -y libssl-dev:arm64 libpq-dev:arm64
         
     - name: Configure cross-compilation (ARM64)
       if: matrix.target == 'aarch64-unknown-linux-gnu'
@@ -102,6 +110,15 @@ jobs:
         echo "CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++" >> $GITHUB_ENV
         echo "AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar" >> $GITHUB_ENV
         echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
+        
+        # 配置 pkg-config 用于交叉编译
+        echo "PKG_CONFIG_ALLOW_CROSS=1" >> $GITHUB_ENV
+        echo "PKG_CONFIG_aarch64_unknown_linux_gnu=aarch64-linux-gnu-pkg-config" >> $GITHUB_ENV
+        
+        # 设置 OpenSSL 路径
+        echo "OPENSSL_DIR=/usr" >> $GITHUB_ENV
+        echo "OPENSSL_LIB_DIR=/usr/lib/aarch64-linux-gnu" >> $GITHUB_ENV
+        echo "OPENSSL_INCLUDE_DIR=/usr/include" >> $GITHUB_ENV
     
     - name: Build release binary
       run: |

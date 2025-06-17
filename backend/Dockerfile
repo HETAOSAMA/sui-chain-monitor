@@ -6,7 +6,11 @@ RUN apt-get update && apt-get install -y \
     pkg-config \
     libssl-dev \
     libpq-dev \
+    build-essential \
     && rm -rf /var/lib/apt/lists/*
+
+# 设置环境变量强制使用 vendored OpenSSL
+ENV OPENSSL_STATIC=1
 
 # 设置工作目录
 WORKDIR /app
