@@ -1,5 +1,5 @@
-pub mod handlers;
+pub mod sui_analyze;
 pub mod responses;
 
-pub use handlers::*;
+pub use sui_analyze::*;
 pub use responses::*;

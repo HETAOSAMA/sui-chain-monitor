@@ -2,6 +2,7 @@ mod utils;
 mod monitors;
 mod entities; 
 mod services;
+mod api;
 use services::CleanupService;
 
 use axum::{
@@ -59,12 +60,12 @@ async fn main() -> anyhow::Result<()> {
 
     // 初始化数据库连接postgreSQL
     let mut opt = ConnectOptions::new(&config.database.url);
-    opt.max_connections(100)
-        .min_connections(5)
-        .connect_timeout(Duration::from_secs(8))
-        .acquire_timeout(Duration::from_secs(8))
-        .idle_timeout(Duration::from_secs(8))
-        .max_lifetime(Duration::from_secs(8))
+    opt.max_connections(20)           // 减少最大连接数
+        .min_connections(2)           // 减少最小连接数
+        .connect_timeout(Duration::from_secs(30))     // 增加连接超时
+        .acquire_timeout(Duration::from_secs(30))     // 增加获取连接超时
+        .idle_timeout(Duration::from_secs(300))       // 5分钟空闲超时
+        .max_lifetime(Duration::from_secs(3600))      // 1小时最大生命周期
         .sqlx_logging(false)
         .sqlx_logging_level(sqlx_log_level)  // 使用动态设置的日志级别
         .set_schema_search_path(&config.database.schema);
@@ -101,10 +102,9 @@ async fn main() -> anyhow::Result<()> {
     
     // 构建路由
     let app = Router::new()
-        .route("/health", get(|| async { "OK" }))
-        // .route("/health", get(handlers::health))
-        // .route("/api/wallet/:address/balance", get(handlers::wallet::get_balance))
-        // .route("/api/wallet/:address/transactions", get(handlers::wallet::get_transactions))
+        .route("/health", get(api::sui_analyze::health))
+        .route("/api/analysis", get(api::sui_analyze::get_analysis))
+        .route("/test", get(|| async { "test route works" }))
         .layer(cors)
         .with_state(state);
     
