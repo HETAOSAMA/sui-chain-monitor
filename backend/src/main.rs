@@ -96,7 +96,7 @@ async fn main() -> anyhow::Result<()> {
     
     // 配置CORS
     let cors = CorsLayer::new()
-        .allow_origin("http://localhost:3000".parse::<HeaderValue>()?)
+        .allow_origin(tower_http::cors::Any)  // 允许任何源
         .allow_methods([Method::GET, Method::POST])
         .allow_headers(tower_http::cors::Any);
     
