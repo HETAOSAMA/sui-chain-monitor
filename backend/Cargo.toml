@@ -21,13 +21,21 @@ serde_json = "1.0"
 reqwest = { version = "0.12", features = ["json"] }
 
 # 数据库
-sqlx = { version = "0.8.6", features = ["runtime-tokio-rustls", "postgres"] }
+sea-orm = { version = "1.1.0", features = [ 
+    "sqlx-postgres",      # PostgreSQL 数据库驱动
+    "runtime-tokio-rustls", # Tokio 异步运行时
+    "macros",             # 启用宏支持（用于实体生成）
+    "with-chrono",        # 支持 chrono 时间类型
+    "with-uuid"           # 支持 UUID 类型
+] }
+sea-orm-migration = "1.1.0"  # 数据库迁移工具
 
 # 错误处理和日志
 anyhow = "1.0"
 thiserror = "2.0.12"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+log = "0.4"  # 添加 log crate 以支持 log::LevelFilter
 
 # 配置管理
 config = "0.15.11"

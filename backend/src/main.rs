@@ -1,26 +1,27 @@
 mod utils;
-mod monitors; 
+mod monitors;
+mod entities; 
 
 use axum::{
     http::{HeaderValue, Method},
     routing::get,
     Router,
 };
-use sqlx::PgPool;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tower_http::cors::CorsLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use utils::config::AppConfig;
 use monitors::sui_monitor::SuiMonitor;
-
+use sea_orm::Database;
+use sea_orm::DatabaseConnection;
+use sea_orm::ConnectOptions;
 pub struct AppState {
     pub config: AppConfig,
-    pub db: PgPool,
+    pub db: DatabaseConnection,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-
 
     /*
     加载配置 - 这里会读取 .env 文件
@@ -44,33 +45,36 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("服务器将启动在: {}:{}", config.server.host, config.server.port);
     tracing::info!("数据库URL: {}", config.database.url);
 
-    // 初始化数据库连接postgreSQL
-    let db = PgPool::connect(&config.database.url).await;
-    let pool = match db {
-        Ok(pool) => {
-            tracing::info!("数据库连接成功");
-            pool
-        },
-        Err(e) => {
-            tracing::error!("数据库连接失败: {:?}", e);
-            return Err(anyhow::anyhow!("数据库连接失败"));
-        }
-        
+    // 根据配置设置日志级别
+    let sqlx_log_level = match config.server.log_level.as_str() {
+        "trace" => log::LevelFilter::Trace,
+        "debug" => log::LevelFilter::Debug,
+        "info" => log::LevelFilter::Info,
+        "warn" => log::LevelFilter::Warn,
+        "error" => log::LevelFilter::Error,
+        _ => log::LevelFilter::Info, // 默认
     };
-    // 如果数据库不存在表则创建
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .map_err(|e| {
-            tracing::error!("数据库迁移失败: {:?}", e);
-            anyhow::anyhow!("数据库迁移失败")
-        })?;
+
+    // 初始化数据库连接postgreSQL
+    let mut opt = ConnectOptions::new(&config.database.url);
+    opt.max_connections(100)
+        .min_connections(5)
+        .connect_timeout(Duration::from_secs(8))
+        .acquire_timeout(Duration::from_secs(8))
+        .idle_timeout(Duration::from_secs(8))
+        .max_lifetime(Duration::from_secs(8))
+        .sqlx_logging(true)
+        .sqlx_logging_level(sqlx_log_level)  // 使用动态设置的日志级别
+        .set_schema_search_path("public");
+
+    let db = Database::connect(opt).await?;
+
     // 创建应用状态
-    let state = Arc::new(AppState { config: config.clone(), db:pool });
+    let state = Arc::new(AppState { config: config.clone(), db:db });
         // 创建 Sui 监控器并启动监控任务
     let mut sui_monitor = SuiMonitor::new(
         Some("https://fullnode.mainnet.sui.io:443".to_string()),
-        Some(5), // 每5秒轮询一次
+        Some(2), // 每2秒轮询一次
         state.db.clone(),
     );
 

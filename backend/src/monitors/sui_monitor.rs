@@ -1,10 +1,12 @@
-use sqlx::PgPool;
 use sui_sdk::SuiClientBuilder;
-use sui_sdk::rpc_types::{EventFilter, SuiTransactionBlockResponseOptions};
+use sui_sdk::rpc_types::SuiTransactionBlockResponseOptions;
 use tokio::time::{Duration, sleep};
 use tracing;
+use sea_orm::{DatabaseConnection, EntityTrait, Set, TransactionTrait};
+use chrono::Utc;
 
 use crate::monitors::CleanedTransaction;
+use crate::entities::{sui_transactions, sui_transfers};
 
 // 使用 super 来引用同级模块
 use super::alert_generator::AlertGenerator;
@@ -20,11 +22,11 @@ pub struct SuiMonitor {
     analyzer: TransactionAnalyzer,
     anomaly_detector: AnomalyDetector,
     alert_generator: AlertGenerator,
-    db_pool: PgPool,
+    db_pool: DatabaseConnection,
 }
 
 impl SuiMonitor {
-    pub fn new(rpc_url: Option<String>, poll_interval_secs: Option<u64>, db_pool: PgPool) -> Self {
+    pub fn new(rpc_url: Option<String>, poll_interval_secs: Option<u64>, db_pool: DatabaseConnection) -> Self {
         Self {
             rpc_url: rpc_url.unwrap_or_else(|| "https://fullnode.mainnet.sui.io:443".to_string()),
             poll_interval: Duration::from_secs(poll_interval_secs.unwrap_or(5)),
@@ -165,87 +167,183 @@ impl SuiMonitor {
             return Ok(());
         }
 
-        // 使用事务确保数据一致性
-        let mut tx_db = self.db_pool.begin().await?;
+        // 使用 SeaORM 事务确保数据一致性
+        let txn = self.db_pool.begin().await?;
 
         // 批量插入交易记录
-        let mut query_builder = sqlx::QueryBuilder::new(
-            r#"INSERT INTO sui_transactions 
-        (index_num, digest, timestamp, sender, gas_price, gas_budget, 
-         computation_cost, storage_cost, storage_rebate, status, epoch,
-         object_changes_count, events_count, transaction_type, is_success, 
-         total_gas_cost, error_message) "#,
-        );
-
-        query_builder.push_values(cleaned_transactions, |mut b, tx| {
-            b.push_bind(tx.index as i32)
-                .push_bind(&tx.digest)
-                .push_bind(&tx.timestamp)
-                .push_bind(&tx.sender)
-                .push_bind(tx.gas_price as i64)
-                .push_bind(tx.gas_budget as i64)
-                .push_bind(tx.gas_used.computation_cost as i64)
-                .push_bind(tx.gas_used.storage_cost as i64)
-                .push_bind(tx.gas_used.storage_rebate as i64)
-                .push_bind(&tx.status)
-                .push_bind(tx.epoch as i64)
-                .push_bind(tx.object_changes_count as i32)
-                .push_bind(tx.events_count as i32)
-                .push_bind(&tx.transaction_type)
-                .push_bind(tx.is_success)
-                .push_bind(tx.total_gas_cost as i64)
-                .push_bind(&tx.error);
-        });
-
-        query_builder.push(" ON CONFLICT (digest) DO NOTHING");
-
-        let query = query_builder.build();
-        query.execute(&mut *tx_db).await?;
-
-        // 收集所有转账记录
-        let mut all_transfers = Vec::new();
+        let mut tx_models = Vec::new();
         for tx in cleaned_transactions {
-            for transfer in &tx.transfers {
-                all_transfers.push((
-                    &tx.digest,
-                    &transfer.transfer_type,
-                    &transfer.object_id,
-                    &transfer.object_type,
-                    &transfer.sender,
-                    &transfer.recipient,
-                    transfer.version.map(|v| v as i64),
-                ));
+            let tx_model = sui_transactions::ActiveModel {
+                index_num: Set(tx.index as i32),
+                digest: Set(tx.digest.clone()),
+                timestamp: Set(tx.timestamp.clone()), 
+                sender: Set(tx.sender.clone()), 
+                gas_price: Set(tx.gas_price as i64),
+                gas_budget: Set(tx.gas_budget as i64),
+                computation_cost: Set(tx.gas_used.computation_cost as i64),
+                storage_cost: Set(tx.gas_used.storage_cost as i64),
+                storage_rebate: Set(tx.gas_used.storage_rebate as i64),
+                status: Set(tx.status.clone()),
+                epoch: Set(tx.epoch as i64),
+                object_changes_count: Set(tx.object_changes_count as i32),
+                events_count: Set(tx.events_count as i32),
+                transaction_type: Set(tx.transaction_type.clone()),
+                is_success: Set(tx.is_success),
+                total_gas_cost: Set(tx.total_gas_cost as i64),
+                error_message: Set(tx.error.clone()),
+                created_at: Set(Some(Utc::now().into())),
+                ..Default::default()
+            };
+            tx_models.push(tx_model);
+        }
+
+        // 批量插入交易记录，忽略重复的digest
+        if !tx_models.is_empty() {
+            // 使用批量插入并处理冲突
+            match sui_transactions::Entity::insert_many(tx_models).exec(&txn).await {
+                Ok(_) => {
+                    tracing::debug!("成功批量插入交易记录");
+                },
+                Err(e) => {
+                    let error_str = e.to_string();
+                    // 如果是唯一约束错误，尝试逐个插入以跳过重复的记录
+                    if error_str.contains("duplicate key") || 
+                       error_str.contains("unique constraint") || 
+                       error_str.contains("UNIQUE constraint failed") {
+                        tracing::warn!("检测到重复记录，切换到逐个插入模式");
+                        
+                        // 重新创建 tx_models（因为之前的已经被消费了）
+                        let mut individual_tx_models = Vec::new();
+                        for tx in cleaned_transactions {
+                            let tx_model = sui_transactions::ActiveModel {
+                                index_num: Set(tx.index as i32),
+                                digest: Set(tx.digest.clone()),
+                                timestamp: Set(tx.timestamp.clone()),
+                                sender: Set(tx.sender.clone()),
+                                gas_price: Set(tx.gas_price as i64),
+                                gas_budget: Set(tx.gas_budget as i64),
+                                computation_cost: Set(tx.gas_used.computation_cost as i64),
+                                storage_cost: Set(tx.gas_used.storage_cost as i64),
+                                storage_rebate: Set(tx.gas_used.storage_rebate as i64),
+                                status: Set(tx.status.clone()),
+                                epoch: Set(tx.epoch as i64),
+                                object_changes_count: Set(tx.object_changes_count as i32),
+                                events_count: Set(tx.events_count as i32),
+                                transaction_type: Set(tx.transaction_type.clone()),
+                                is_success: Set(tx.is_success),
+                                total_gas_cost: Set(tx.total_gas_cost as i64),
+                                error_message: Set(tx.error.clone()),
+                                created_at: Set(Some(Utc::now().into())),
+                                ..Default::default()
+                            };
+                            individual_tx_models.push(tx_model);
+                        }
+                        
+                        // 逐个插入，忽略重复
+                        for tx_model in individual_tx_models {
+                            match sui_transactions::Entity::insert(tx_model).exec(&txn).await {
+                                Ok(_) => {},
+                                Err(e) => {
+                                    let individual_error = e.to_string();
+                                    if !individual_error.contains("duplicate key") && 
+                                       !individual_error.contains("unique constraint") &&
+                                       !individual_error.contains("UNIQUE constraint failed") {
+                                        return Err(e.into());
+                                    }
+                                    // 忽略重复记录错误
+                                }
+                            }
+                        }
+                    } else {
+                        // 其他错误直接返回
+                        return Err(e.into());
+                    }
+                }
             }
         }
 
         // 批量插入转账记录
-        if !all_transfers.is_empty() {
-            let mut transfer_query_builder = sqlx::QueryBuilder::new(
-                r#"INSERT INTO sui_transfers 
-            (transaction_digest, transfer_type, object_id, object_type, sender, recipient, version) "#,
-            );
+        let mut transfer_models = Vec::new();
+        for tx in cleaned_transactions {
+            for transfer in &tx.transfers {
+                let transfer_model = sui_transfers::ActiveModel {
+                    transaction_digest: Set(tx.digest.clone()),
+                    transfer_type: Set(transfer.transfer_type.clone()),
+                    object_id: Set(transfer.object_id.clone()), // 已经是 Option<String>
+                    object_type: Set(transfer.object_type.clone()), // 已经是 Option<String>
+                    sender: Set(transfer.sender.clone()), // 已经是 Option<String>
+                    recipient: Set(transfer.recipient.clone()), // 已经是 Option<String>
+                    version: Set(transfer.version.map(|v| v as i64)),
+                    created_at: Set(Some(Utc::now().into())),
+                    ..Default::default()
+                };
+                transfer_models.push(transfer_model);
+            }
+        }
 
-            transfer_query_builder.push_values(&all_transfers, |mut b, transfer| {
-                b.push_bind(transfer.0)
-                    .push_bind(transfer.1)
-                    .push_bind(transfer.2)
-                    .push_bind(transfer.3)
-                    .push_bind(transfer.4)
-                    .push_bind(transfer.5)
-                    .push_bind(transfer.6);
-            });
-
-            let transfer_query = transfer_query_builder.build();
-            transfer_query.execute(&mut *tx_db).await?;
+        if !transfer_models.is_empty() {
+            // 批量插入转账记录
+            match sui_transfers::Entity::insert_many(transfer_models).exec(&txn).await {
+                Ok(_) => {
+                    tracing::debug!("成功批量插入转账记录");
+                },
+                Err(e) => {
+                    let error_str = e.to_string();
+                    // 如果是唯一约束错误，尝试逐个插入
+                    if error_str.contains("duplicate key") || 
+                       error_str.contains("unique constraint") || 
+                       error_str.contains("UNIQUE constraint failed") {
+                        tracing::warn!("转账记录检测到冲突，切换到逐个插入模式");
+                        
+                        // 重新创建 transfer_models
+                        let mut individual_transfer_models = Vec::new();
+                        for tx in cleaned_transactions {
+                            for transfer in &tx.transfers {
+                                let transfer_model = sui_transfers::ActiveModel {
+                                    transaction_digest: Set(tx.digest.clone()),
+                                    transfer_type: Set(transfer.transfer_type.clone()),
+                                    object_id: Set(transfer.object_id.clone()),
+                                    object_type: Set(transfer.object_type.clone()),
+                                    sender: Set(transfer.sender.clone()),
+                                    recipient: Set(transfer.recipient.clone()),
+                                    version: Set(transfer.version.map(|v| v as i64)),
+                                    created_at: Set(Some(Utc::now().into())),
+                                    ..Default::default()
+                                };
+                                individual_transfer_models.push(transfer_model);
+                            }
+                        }
+                        
+                        // 逐个插入转账记录
+                        for transfer_model in individual_transfer_models {
+                            match sui_transfers::Entity::insert(transfer_model).exec(&txn).await {
+                                Ok(_) => {},
+                                Err(e) => {
+                                    let individual_error = e.to_string();
+                                    if !individual_error.contains("duplicate key") && 
+                                       !individual_error.contains("unique constraint") &&
+                                       !individual_error.contains("UNIQUE constraint failed") {
+                                        return Err(e.into());
+                                    }
+                                    // 忽略重复记录错误
+                                }
+                            }
+                        }
+                    } else {
+                        // 其他错误直接返回
+                        return Err(e.into());
+                    }
+                }
+            }
         }
 
         // 提交事务
-        tx_db.commit().await?;
+        txn.commit().await?;
 
         tracing::info!(
             "批量插入完成：{} 条交易，{} 条转账记录",
             cleaned_transactions.len(),
-            all_transfers.len()
+            cleaned_transactions.iter().map(|tx| tx.transfers.len()).sum::<usize>()
         );
 
         Ok(())
