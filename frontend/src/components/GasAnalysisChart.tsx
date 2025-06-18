@@ -2,6 +2,11 @@
 
 import { useEffect, useRef } from 'react';
 
+interface ChartInstance {
+  destroy: () => void;
+  update: () => void;
+}
+
 interface GasAnalysisChartProps {
   avgGasPrice: number;
   avgGasUsed: number;
@@ -16,7 +21,7 @@ export default function GasAnalysisChart({
   highGasTransactions 
 }: GasAnalysisChartProps) {
   const chartRef = useRef<HTMLCanvasElement>(null);
-  const chartInstance = useRef<any>(null);
+  const chartInstance = useRef<ChartInstance | null>(null);
 
   const formatNumber = (num: number) => {
     if (num >= 1e9) return `${(num / 1e9).toFixed(2)}B`;
@@ -71,7 +76,7 @@ export default function GasAnalysisChart({
               },
               tooltip: {
                 callbacks: {
-                  label: function(context: any) {
+                  label: function(context: { label?: string; parsed: number }) {
                     const label = context.label || '';
                     const value = context.parsed;
                     if (label.includes('Gas使用量')) {

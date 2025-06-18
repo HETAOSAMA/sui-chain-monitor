@@ -145,7 +145,7 @@ export default function AnomalyDetails({ anomalies }: AnomalyDetailsProps) {
                         </tr>
                       </thead>
                       <tbody className="bg-white divide-y divide-gray-200">
-                        {anomalies[activeTab].transactions && anomalies[activeTab].transactions.map((tx, index) => (
+                        {anomalies[activeTab].transactions && anomalies[activeTab].transactions.map((tx) => (
                           <tr key={tx.digest} className="hover:bg-gray-50">
                             <td className="px-4 py-3 text-sm font-mono text-gray-900">
                               <div className="flex items-center justify-between group">

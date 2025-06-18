@@ -1,9 +1,16 @@
 'use client';
 
+interface Transaction {
+  digest: string;
+  sender: string;
+  gas_budget: string;
+  // 添加其他交易字段
+}
+
 interface Anomaly {
   anomaly_type: string;
   count: number;
-  transactions?: any[] | null;
+  transactions?: Transaction[] | null;
   addresses?: { address: string; count: number }[] | null;
 }
 

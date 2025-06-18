@@ -2,13 +2,18 @@
 
 import { useEffect, useRef } from 'react';
 
+interface ChartInstance {
+  destroy: () => void;
+  update: () => void;
+}
+
 interface TransactionTypesChartProps {
   data: Record<string, number>;
 }
 
 export default function TransactionTypesChart({ data }: TransactionTypesChartProps) {
   const chartRef = useRef<HTMLCanvasElement>(null);
-  const chartInstance = useRef<any>(null);
+  const chartInstance = useRef<ChartInstance | null>(null);
 
   useEffect(() => {
     const initChart = async () => {
@@ -70,7 +75,7 @@ export default function TransactionTypesChart({ data }: TransactionTypesChartPro
               },
               tooltip: {
                 callbacks: {
-                  label: function(context: any) {
+                  label: function(context: { parsed: { y: number } }) {
                     return `交易数量: ${context.parsed.y}`;
                   }
                 }

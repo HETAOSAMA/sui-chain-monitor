@@ -1,10 +1,5 @@
 'use client';
 
-interface TopSender {
-  address: string;
-  count: number;
-}
-
 interface TopSendersListProps {
   topSenders: (string | number)[][];
 }

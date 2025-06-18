@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import StatCard from '@/components/StatCard';
+import React, { useState, useEffect, useCallback } from 'react';
 import AlertPanel from '@/components/AlertPanel';
 import GasAnalysisChart from '@/components/GasAnalysisChart';
 import TransactionTypesChart from '@/components/TransactionTypesChart';
@@ -57,7 +56,7 @@ export default function Home() {
   const [sortBy, setSortBy] = useState<SortBy>('time');
   const [limit, setLimit] = useState(10);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -69,11 +68,11 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [limit, sortBy]);
 
   useEffect(() => {
     loadData();
-  }, [sortBy, limit]); // 当排序或限制变化时重新加载数据
+  }, [loadData]); // 当排序或限制变化时重新加载数据
 
   // 显示加载状态
   if (loading) {
